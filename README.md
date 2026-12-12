@@ -1,6 +1,6 @@
 # RaspiScanner
 
-**Status: 1.10.1.** A network discovery and security-exposure scanner for
+**Status: 1.11.0.** A network discovery and security-exposure scanner for
 local networks, built to run unattended on a Raspberry Pi (or any Linux
 box). Point it at an unfamiliar network over Ethernet, Wi-Fi, or an active
 VPN tunnel: it auto-configures itself, discovers what's connected — IP
@@ -50,7 +50,22 @@ of some of the same discovery mechanisms.
    keeps whichever one an ARP check finds hosts on. If more than one
    does, it won't guess: the dashboard lists every candidate (with host
    counts) and asks you to pick. Pre-existing IPs are left alone
-   ("manual" mode). This step only decides the device's **own** address —
+   ("manual" mode). When there is no DHCP, the dashboard has a setting
+   (**If there is no DHCP**, next to "Reconfigure network") with three ways
+   to go on:
+   - *try common ranges*: the behavior above, the default;
+   - *with an IP*: **listens first** without sending anything (ARP requests,
+     broadcast and mDNS that pass by on their own, up to 45 s, less on a busy
+     network), deduces the network and the likely gateway from the addresses it
+     heard, then takes a free address from the top of that range, only after three
+     ARP probes with sender `0.0.0.0` (RFC 5227) found no owner. The mask is not in
+     ARP: it assumes a /24, or a /23 or /22 when the addresses fit;
+   - *without an IP*: listens the same way and **takes no address at all**. A scan
+     then sweeps the network with ARP requests whose sender is `0.0.0.0` and lists
+     each device with MAC and vendor only (flagged `limited`, and the report says
+     nothing else was checked): ports, banners, ONVIF and mDNS need an address of
+     our own.
+   This step only decides the device's **own** address —
    what gets scanned is a separate, explicit setting (see below), not an
    automatic side effect of this one. Runs continuously — unplug/replug
    the cable and it reconfigures on its own.
@@ -534,6 +549,7 @@ scanner/
     icmp.py                       ICMP sweep for NOARP links (VPN tunnels)
     mdns.py                       mDNS/Bonjour probe (friendly name + Apple model)
     snmp.py                       Optional SNMP probe (sysDescr/sysName)
+    passive.py                    Passive listening on a cable without DHCP (network and used addresses)
     switch_fdb.py                 MAC table of a switch answering `public` (port of each device)
     wifi_link.py                  Access point (BSSID) a Wi-Fi interface is associated with
     lldp_cdp.py                   Passive LLDP/CDP listening (network topology)

@@ -79,6 +79,8 @@ def _active_networks():
         for addr in eth.get("addresses") or []:
             if addr.get("ip") and addr.get("cidr"):
                 nets.append((eth["iface"], addr["cidr"], addr["ip"]))
+    if eth.get("up") and eth.get("mode") == "no-ip" and eth.get("noip_cidr"):
+        nets.append((eth["iface"], eth["noip_cidr"], config.NO_IP_SOURCE))
     for info in (status.get("wifi") or {}).values():
         if not info.get("up"):
             continue
@@ -96,7 +98,7 @@ def _active_networks():
 
 def get_local_ips():
     """Indirizzi IPv4 che la macchina dello scanner ha sulle proprie interfacce attive."""
-    return {ip for _, _, ip in _active_networks()}
+    return {ip for _, _, ip in _active_networks() if ip != config.NO_IP_SOURCE}
 
 
 def _selected_interface_networks(cfg):
@@ -170,6 +172,29 @@ def ports_for_profile(profile):
     if profile == "extended":
         return {**config.PORTS_OF_INTEREST, **config.EXTENDED_PORTS}
     return config.PORTS_OF_INTEREST
+
+
+def _passive_device(ip, mac, gateway_ip):
+    """Dispositivo trovato senza indirizzo proprio (censimento ARP a mittente
+    0.0.0.0): solo MAC e produttore, quindi niente porte, banner ne' ONVIF.
+    "limited" lo dice a chi legge il report."""
+    device_vendor = vendor.lookup_vendor(mac) if mac else "Unknown"
+    is_infra, infra_subtype, infra_reasons = classify_network_device(ip, gateway_ip, device_vendor, {})
+    host_label, host_reasons = classify_host(device_vendor, [], None)
+    if is_infra:
+        device_type, reasons = infra_subtype or "Network device", infra_reasons
+    elif host_label:
+        device_type, reasons = host_label, host_reasons
+    else:
+        device_type, reasons = "Generic", []
+    return {
+        "ip": ip, "mac": mac, "vendor": device_vendor, "vendor_source": "oui" if device_vendor != "Unknown" else None,
+        "model": None, "model_source": None, "hostname": None, "snmp_info": {}, "switch_ports": None,
+        "open_ports": [], "http_banners": {}, "onvif": None, "mdns": None, "is_camera": False, "is_nvr": False,
+        "is_network_infra": is_infra, "device_type": device_type, "reasons": reasons,
+        "classification_reasons": {"camera": [], "nvr": [], "network": infra_reasons, "host": host_reasons},
+        "rtsp_url": None, "admin_url": None, "network_mismatch": False, "limited": True,
+    }
 
 
 def _scan_host(ip, mac, onvif_results, mdns_results, gateway_ip, ports=None):
@@ -539,6 +564,7 @@ def _run_scan_thread(networks, ports=None):
         gateways = {}
         topology = {}
         ipv6_by_iface = {}
+        noip_ifaces = set()
         # Il percorso verso Internet non dipende da una rete in particolare:
         # parte subito in un thread suo e si raccoglie dopo il giro delle reti.
         uplink_result = {}
@@ -581,13 +607,23 @@ def _run_scan_thread(networks, ports=None):
                 # questo livello, .get() con default None copre tutti i casi.
                 all_hosts.append((h["ip"], h["mac"], iface, cidr, h.get("vlan_id")))
                 seen_ips.add(h["ip"])
-            if iface_ip is not None and iface_ip not in seen_ips:
+            if iface_ip is not None and iface_ip != config.NO_IP_SOURCE and iface_ip not in seen_ips:
                 # Un host non riceve mai la propria richiesta ARP broadcast
                 # di ritorno: senza questo, la macchina su cui gira lo
                 # scanner non comparirebbe mai da sola nei risultati. Non
                 # si applica a una rete custom instradata: li' il
                 # Raspberry non ha nessun indirizzo proprio da aggiungere.
                 all_hosts.append((iface_ip, network_setup.get_interface_mac(iface), iface, cidr, None))
+
+            if iface_ip == config.NO_IP_SOURCE:
+                # Senza indirizzo si puo' solo ascoltare: LLDP/CDP si, ONVIF,
+                # mDNS e porte no (servono un IP locale).
+                heard = network_setup.get_status()["eth"].get("heard") or {}
+                gateways[iface] = heard.get("gateway")
+                topology[iface] = {"cidr": cidr, "gateway": gateways[iface], "dhcp": [], "bssid": None,
+                                   "neighbors": lldp_cdp_probe(iface, timeout=3), "no_ip": True}
+                noip_ifaces.add(iface)
+                continue
 
             if is_routed_target:
                 # Nessun probe locale ha senso su una rete instradata (vedi
@@ -665,7 +701,10 @@ def _run_scan_thread(networks, ports=None):
             if _stop_flag.is_set():
                 break
             _update(progress=idx, current_ip=ip)
-            device = _scan_host(ip, mac, onvif_results, mdns_results, gateways.get(iface), ports=ports)
+            if iface in noip_ifaces:
+                device = _passive_device(ip, mac, gateways.get(iface))
+            else:
+                device = _scan_host(ip, mac, onvif_results, mdns_results, gateways.get(iface), ports=ports)
             device["iface"] = iface
             device["network"] = cidr
             device["vlan_id"] = vlan_id

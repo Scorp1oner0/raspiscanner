@@ -30,6 +30,7 @@ from werkzeug.serving import ThreadedWSGIServer
 
 from scanner import auth, config, deep_scan, monitoring, netmap, platform_net, scan_engine, storage, targets, tls, webhooks
 from scanner.network import hotspot
+from scanner.network import mode as network_mode
 from scanner.network import setup as network_setup
 from scanner.reporting import assessment
 from scanner.reporting import pdf as pdf_report
@@ -180,6 +181,22 @@ def api_network_rescan():
         network_setup.refresh_wifi_status()
     threading.Thread(target=_do, daemon=True).start()
     return jsonify({"status": "started", "force": force})
+
+
+@app.route("/api/network/mode")
+@require_role("viewer")
+def api_network_mode():
+    return jsonify({"no_dhcp_mode": network_mode.get_mode(), "modes": list(network_mode.MODES)})
+
+
+@app.route("/api/network/mode", methods=["POST"])
+@require_role("operator")
+def api_network_mode_set():
+    """Cosa fare su un cavo senza DHCP (scanner/network/mode.py). Si applica al
+    prossimo giro di autoconfigurazione (POST /api/network/rescan)."""
+    data = request.get_json(silent=True) or {}
+    ok, message = network_mode.set_mode(data.get("no_dhcp_mode"))
+    return jsonify({"ok": ok, "message": message}), (200 if ok else 400)
 
 
 @app.route("/api/network/choose", methods=["POST"])

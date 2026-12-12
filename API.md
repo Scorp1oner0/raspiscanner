@@ -72,7 +72,8 @@ active VPN interface.
     "reconfiguring": false, "error": null, "last_change": 1735000000.0,
     "candidates": [],
     "probing": false, "probe_index": null, "probe_total": null,
-    "probe_cidr": null, "probe_timeout": null
+    "probe_cidr": null, "probe_timeout": null,
+    "listening": false, "listen_seconds": null, "heard": null, "noip_cidr": null
   },
   "wifi": {
     "wlan0": {"iface": "wlan0", "up": true, "ssid": "HomeWifi", "ip": "192.168.1.50",
@@ -84,7 +85,8 @@ active VPN interface.
   }
 }
 ```
-`mode` is one of `dhcp`, `static-fallback`, `manual` (pre-existing IPs
+`mode` is one of `dhcp`, `static-fallback`, `static-listen` and `no-ip` (see
+`POST /api/network/mode`), `manual` (pre-existing IPs
 RaspiScanner didn't assign), `choose-network` (multiple preset subnets
 answered, see `candidates`), `no-network`, or `null` (cable unplugged).
 While `mode` is being decided, `probing` is `true` and `probe_index`/
@@ -92,6 +94,25 @@ While `mode` is being decided, `probing` is `true` and `probe_index`/
 On the Windows build the interface is never reconfigured: `mode` is always
 `manual` (whatever DHCP/static Windows already set) or `no-network`, and
 `POST /api/network/rescan` just re-reads the current addresses.
+
+### `GET /api/network/mode` — viewer
+What to do on a cable without DHCP: `{"no_dhcp_mode": "presets", "modes":
+["presets", "with-ip", "without-ip"]}`.
+
+### `POST /api/network/mode` — operator
+Body: `{"no_dhcp_mode": "with-ip"}`. `200 {"ok": true, ...}` or `400` for an unknown
+mode. It applies at the next autoconfiguration (`POST /api/network/rescan`).
+- `presets` (default): try some common private subnets, as before.
+- `with-ip`: listen first without sending anything (ARP, broadcast, mDNS),
+  deduce the network from the addresses heard (the mask is an assumption: /24, or
+  /23 and /22 when the addresses fit), then take a free address after three ARP
+  probes with sender `0.0.0.0` (RFC 5227) found no owner. `mode` becomes
+  `static-listen`; `heard` has `cidr`, `gateway`, `hosts_heard`, `others` and `seconds`.
+- `without-ip`: listen the same way but take no address. `mode` becomes `no-ip`
+  and `noip_cidr` the network heard; a scan then sweeps it with ARP requests whose
+  sender is `0.0.0.0` and lists each device with MAC and vendor only
+  (`"limited": true`): ports, banners, ONVIF and mDNS need an address.
+If nothing is heard, `mode` is `no-network` and `heard.hosts_heard` is 0.
 
 ### `POST /api/network/rescan` — operator
 Re-runs ethernet autoconfiguration (DHCP → preset-subnet fallback) in the

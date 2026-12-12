@@ -54,6 +54,7 @@ rsync -a --delete \
   --exclude "data/webhooks.json" \
   --exclude "data/monitoring.json" \
   --exclude "data/targets.json" \
+  --exclude "data/network_mode.json" \
   "$SRC_DIR"/ "$DEST_DIR"/
 
 # data/oui.csv is excluded above specifically so a re-install never clobbers

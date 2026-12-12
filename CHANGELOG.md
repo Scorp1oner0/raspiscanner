@@ -5,6 +5,28 @@ follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-12
+
+### Added
+
+- **Two ways to join a network with no DHCP, without guessing an address.** A
+  new setting, "If there is no DHCP", next to "Reconfigure network"
+  (`GET`/`POST /api/network/mode`, saved in `data/network_mode.json`):
+  - **With an IP.** The scanner first listens, sending nothing (ARP, broadcast and
+    mDNS that pass by on their own, up to 45 s and less on a busy network), and
+    deduces the network (a /24, or a /23 or /22 when the addresses fit) and the
+    likely gateway. It then takes a free address from the top of that range, skipping
+    the ones heard in use or probed by someone, and only after three ARP probes with
+    sender `0.0.0.0` (RFC 5227) found no owner. Mode `static-listen`.
+  - **Without an IP.** It listens the same way and takes no address. A scan sweeps
+    the network with ARP requests whose sender is `0.0.0.0` and lists each device
+    with MAC and vendor only, plus the LLDP/CDP neighbours it hears. Mode `no-ip`.
+    These devices are marked `limited`, and the report (text, JSON text and PDF) says
+    that ports, services and findings were not checked.
+  - If nothing is heard the mode is `no-network` and the dashboard says so; it never
+    falls back to guessing. The default stays the previous behaviour (try common
+    ranges), and DHCP always comes first.
+
 ## [1.10.1] - 2026-11-17
 
 ### Fixed

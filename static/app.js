@@ -137,6 +137,35 @@ function renderVpnBoxes(vpnByIface) {
   }).join("");
 }
 
+const NO_DHCP_NOTES = {
+  presets: "",
+  "with-ip": "Listens for traffic first (nothing is sent), then takes an address nobody answers for, after three ARP probes.",
+  "without-ip": "Listens first and takes no address. A scan lists each device with MAC and vendor only: ports and banners need an address.",
+};
+
+async function loadNoDhcpMode() {
+  try {
+    const res = await fetch("/api/network/mode");
+    if (!res.ok) return;
+    const data = await res.json();
+    $("no-dhcp-mode").value = data.no_dhcp_mode;
+    $("no-dhcp-note").textContent = NO_DHCP_NOTES[data.no_dhcp_mode] || "";
+  } catch (e) {
+    console.error("loadNoDhcpMode", e);
+  }
+}
+
+async function saveNoDhcpMode() {
+  const mode = $("no-dhcp-mode").value;
+  $("no-dhcp-note").textContent = NO_DHCP_NOTES[mode] || "";
+  const res = await fetch("/api/network/mode", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ no_dhcp_mode: mode }),
+  });
+  $("net-msg").textContent = res.ok ? "Saved: press Reconfigure network to apply" : "Could not save the mode";
+}
+
 async function refreshNetwork() {
   try {
     const res = await fetch("/api/network");
@@ -147,6 +176,18 @@ async function refreshNetwork() {
       ? "🔄 reconfiguring..."
       : (data.eth.up ? "connected" : "disconnected");
     $("eth-mode").textContent = data.eth.mode || "-";
+    $("eth-listening-line").classList.toggle("hidden", !data.eth.listening);
+    if (data.eth.listening) $("eth-listening-seconds").textContent = data.eth.listen_seconds ?? "-";
+    const heard = data.eth.heard;
+    const heardLine = $("eth-heard-line");
+    heardLine.classList.toggle("hidden", !heard || data.eth.listening);
+    if (heard && !data.eth.listening) {
+      heardLine.textContent = heard.cidr
+        ? `Heard ${heard.hosts_heard} host${heard.hosts_heard === 1 ? "" : "s"} on ${heard.cidr}`
+          + (heard.gateway ? `, gateway probably ${heard.gateway}` : "") + ` in ${heard.seconds}s`
+          + (heard.others && heard.others.length ? ` (also seen: ${heard.others.join(", ")})` : "")
+        : `Nothing heard in ${heard.seconds}s: no traffic to deduce a network from`;
+    }
     $("eth-probing-line").classList.toggle("hidden", !data.eth.probing);
     if (data.eth.probing) {
       $("eth-probing-index").textContent = data.eth.probe_index ?? "-";
@@ -195,6 +236,7 @@ function renderNetworkCell(d) {
 }
 
 function renderPorts(device) {
+  if (device.limited) return '<span title="Found without an address of its own: MAC and vendor only, no ports or banners">-</span>';
   const openPorts = device.open_ports;
   if (openPorts && openPorts.length > 0) {
     return openPorts.map((p) => `${p.port}/${escapeHtml(p.service)}`).join(", ");
@@ -1049,7 +1091,7 @@ async function rescanNetwork() {
   // Poll until the backend reports reconfiguring:false instead of guessing
   // a fixed time: reconfiguration can take from a few seconds (DHCP
   // immediately available) to ~30s (all preset classes tried).
-  const deadline = Date.now() + 60000;
+  const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
     const data = await refreshNetwork();
@@ -1372,6 +1414,8 @@ async function init() {
   $("btn-scan-start").addEventListener("click", startScan);
   $("btn-scan-stop").addEventListener("click", stopScan);
   $("btn-rescan-net").addEventListener("click", rescanNetwork);
+  $("no-dhcp-mode").addEventListener("change", saveNoDhcpMode);
+  loadNoDhcpMode();
   $("eth-candidates").addEventListener("click", (ev) => {
     const btn = ev.target.closest(".btn-choose-network");
     if (btn) chooseNetwork(btn.dataset.cidr);

@@ -3,10 +3,76 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+from unittest.mock import patch
 from pathlib import Path
 
 from scanner import config, scan_engine, targets
 from scanner.network import setup as network_setup
+
+
+class TestScanWithoutAnAddress(unittest.TestCase):
+    """Modalita' "senza IP": censimento ARP con mittente 0.0.0.0, solo MAC e
+    produttore, niente porte (servirebbe un indirizzo locale)."""
+
+    HOSTS = [{"ip": "192.168.7.1", "mac": "74:4D:28:00:00:01"}, {"ip": "192.168.7.20", "mac": "BC:AD:28:00:00:02"}]
+
+    def setUp(self):
+        status = {"eth": {"iface": "eth0", "up": True, "mode": "no-ip", "noip_cidr": "192.168.7.0/24", "addresses": [],
+                          "heard": {"gateway": "192.168.7.1", "cidr": "192.168.7.0/24"}}, "wifi": {}, "vpn": {}}
+        self.arp_calls = []
+
+        def fake_arp(cidr, iface, timeout=None, psrc=None):
+            self.arp_calls.append((cidr, iface, psrc))
+            return [dict(h) for h in self.HOSTS]
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("needs an address of our own: must not run without one")
+        patches = [
+            patch.object(scan_engine.network_setup, "get_status", return_value=status),
+            patch.object(scan_engine, "arp_scan", side_effect=fake_arp),
+            patch.object(scan_engine, "lldp_cdp_probe", return_value=[]),
+            patch.object(scan_engine, "trace_uplink", return_value={}),
+            patch.object(scan_engine, "_scan_host", side_effect=forbidden),
+            patch.object(scan_engine, "onvif_probe", side_effect=forbidden),
+            patch.object(scan_engine, "mdns_probe", side_effect=forbidden),
+            patch.object(scan_engine.storage, "save_scan", return_value=1),
+            patch.object(scan_engine.storage, "get_previous_scan_id", return_value=None),
+            patch.object(scan_engine.webhooks, "notify_scan_complete"),
+        ]
+        for p in patches:
+            p.start()
+        self.addCleanup(patch.stopall)
+        scan_engine._state.update(running=True, devices={}, topology={}, uplink=None)
+
+    def tearDown(self):
+        scan_engine._state.update(running=False, devices={}, topology={}, uplink=None)
+
+    def test_the_network_is_swept_with_sender_zero(self):
+        networks = scan_engine._active_networks()
+        self.assertEqual(networks, [("eth0", "192.168.7.0/24", config.NO_IP_SOURCE)])
+        scan_engine._run_scan_thread(networks)
+        self.assertEqual(self.arp_calls, [("192.168.7.0/24", "eth0", "0.0.0.0")])
+
+    def test_devices_have_mac_and_vendor_only_and_are_marked_limited(self):
+        scan_engine._run_scan_thread(scan_engine._active_networks())
+        devices = scan_engine.get_state()["devices"]
+        self.assertEqual(sorted(d["ip"] for d in devices), ["192.168.7.1", "192.168.7.20"])
+        for device in devices:
+            self.assertTrue(device["limited"])
+            self.assertEqual(device["open_ports"], [])
+            self.assertEqual(device["iface"], "eth0")
+            self.assertEqual(device["network"], "192.168.7.0/24")
+
+    def test_the_scanner_does_not_list_itself_and_has_no_local_ip(self):
+        scan_engine._run_scan_thread(scan_engine._active_networks())
+        self.assertNotIn("0.0.0.0", [d["ip"] for d in scan_engine.get_state()["devices"]])
+        self.assertEqual(scan_engine.get_local_ips(), set())
+
+    def test_topology_records_the_guessed_gateway_and_no_ip(self):
+        scan_engine._run_scan_thread(scan_engine._active_networks())
+        topology = scan_engine.get_state()["topology"]["eth0"]
+        self.assertEqual((topology["cidr"], topology["gateway"], topology["no_ip"]), ("192.168.7.0/24", "192.168.7.1", True))
+        self.assertIsNone(scan_engine.get_state()["error"])
 
 
 class TestRunScanRaceCondition(unittest.TestCase):

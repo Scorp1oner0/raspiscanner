@@ -39,7 +39,7 @@ class TestInstallShSyntax(unittest.TestCase):
         text = INSTALL_SH.read_text()
         for excluded in ("data/users.json", "data/tls_cert.pem", "data/tls_key.pem",
                           "data/oui.csv", "data/history.db", "data/webhooks.json",
-                          "data/monitoring.json", "data/targets.json"):
+                          "data/monitoring.json", "data/targets.json", "data/network_mode.json"):
             self.assertIn(f'--exclude "{excluded}"', text)
 
     def test_data_directory_ownership_fixed_explicitly(self):

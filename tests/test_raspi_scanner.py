@@ -107,6 +107,7 @@ class RaspiScannerAppTestCase(unittest.TestCase):
         self._orig_webhooks_path = config.WEBHOOKS_JSON_PATH
         self._orig_monitoring_path = config.MONITORING_JSON_PATH
         self._orig_targets_path = config.TARGETS_JSON_PATH
+        self._orig_network_mode_path = config.NETWORK_MODE_JSON_PATH
         self._orig_generate = auth.generate_initial_password
         config.DATA_DIR = self._tmp_dir
         config.USERS_JSON_PATH = str(Path(self._tmp_dir) / "users.json")
@@ -120,6 +121,7 @@ class RaspiScannerAppTestCase(unittest.TestCase):
         config.WEBHOOKS_JSON_PATH = str(Path(self._tmp_dir) / "webhooks.json")
         config.MONITORING_JSON_PATH = str(Path(self._tmp_dir) / "monitoring.json")
         config.TARGETS_JSON_PATH = str(Path(self._tmp_dir) / "targets.json")
+        config.NETWORK_MODE_JSON_PATH = str(Path(self._tmp_dir) / "network_mode.json")
         auth.generate_initial_password = lambda: "BootstrapPassw0rd"
 
         self.module = _load_raspi_scanner_module()
@@ -147,6 +149,7 @@ class RaspiScannerAppTestCase(unittest.TestCase):
         config.WEBHOOKS_JSON_PATH = self._orig_webhooks_path
         config.MONITORING_JSON_PATH = self._orig_monitoring_path
         config.TARGETS_JSON_PATH = self._orig_targets_path
+        config.NETWORK_MODE_JSON_PATH = self._orig_network_mode_path
         shutil.rmtree(self._tmp_dir, ignore_errors=True)
 
 
@@ -508,6 +511,27 @@ class TestMonitoringSettings(RaspiScannerAppTestCase):
             json={"enabled": True, "interval_minutes": 1},
         )
         self.assertEqual(resp.status_code, 400)
+
+
+class TestNoDhcpModeApi(RaspiScannerAppTestCase):
+    def test_default_is_presets_and_every_user_can_read_it(self):
+        resp = self.client.get("/api/network/mode", auth=self.viewer_auth)
+        self.assertEqual(resp.get_json(), {"no_dhcp_mode": "presets", "modes": ["presets", "with-ip", "without-ip"]})
+
+    def test_operator_sets_the_mode_and_it_is_read_back(self):
+        resp = self.client.post("/api/network/mode", auth=self.operator_auth, json={"no_dhcp_mode": "without-ip"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.get_json()["ok"])
+        self.assertEqual(self.client.get("/api/network/mode", auth=self.viewer_auth).get_json()["no_dhcp_mode"],
+                         "without-ip")
+
+    def test_unknown_mode_is_a_400(self):
+        resp = self.client.post("/api/network/mode", auth=self.operator_auth, json={"no_dhcp_mode": "guess"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_viewer_cannot_change_it(self):
+        resp = self.client.post("/api/network/mode", auth=self.viewer_auth, json={"no_dhcp_mode": "with-ip"})
+        self.assertEqual(resp.status_code, 403)
 
 
 class TestScanTargetsSettings(RaspiScannerAppTestCase):

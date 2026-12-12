@@ -205,6 +205,13 @@ def _node(ip, network, iface, label=None, **extra):
 
 
 class TestNetworkMapSection(unittest.TestCase):
+    def test_notice_for_devices_found_without_an_address_is_in_the_pdf(self):
+        limited = _device("192.168.1.5", "Dell")
+        limited["limited"] = True
+        text = " ".join(_pages_text(_render([limited])))
+        self.assertIn("without an address of its own", text)
+        self.assertNotIn("without an address of its own", " ".join(_pages_text(_render())))
+
     def test_device_behind_an_access_point_is_drawn_under_it(self):
         nodes = [_node("192.168.1.50", "192.168.1.0/24", "eth0", "Planet", attach="hub", roles=["switch"]),
                  _node("192.168.1.60", "192.168.1.0/24", "eth0", "mAP", attach="seen", port="port 3"),

@@ -24,6 +24,7 @@ MONITORING_JSON_PATH = os.path.join(DATA_DIR, "monitoring.json")
 # Scan target networks (extra reti da scansionare oltre a quelle rilevate
 # sulle interfacce attive): stesso trattamento di webhooks.json.
 TARGETS_JSON_PATH = os.path.join(DATA_DIR, "targets.json")
+NETWORK_MODE_JSON_PATH = os.path.join(DATA_DIR, "network_mode.json")
 
 # Interfacce di rete gestite (nomi tipici su Raspberry Pi OS / kernel Linux)
 ETH_IFACE_PREFIXES = ("eth", "en")
@@ -189,3 +190,14 @@ UPLINK_MAX_HOPS = 8
 UPLINK_HOP_TIMEOUT = 1.2
 DHCP_PROBE_ENABLED = os.environ.get("RASPISCANNER_DHCP_PROBE", "1").strip().lower() not in ("0", "false", "no")
 DHCP_PROBE_TIMEOUT = 3.0
+
+
+# Ascolto passivo su un cavo senza DHCP (scanner.discovery.passive): dopo
+# PASSIVE_MIN_SECONDS si ferma se ha gia' sentito PASSIVE_ENOUGH_HOSTS
+# indirizzi diversi, altrimenti arriva a PASSIVE_LISTEN_SECONDS.
+PASSIVE_LISTEN_SECONDS = int(os.environ.get("RASPISCANNER_LISTEN_SECONDS", "45"))
+PASSIVE_MIN_SECONDS = 10
+PASSIVE_ENOUGH_HOSTS = 8
+# Mittente degli ARP del censimento "senza IP": 0.0.0.0, la convenzione dell'ARP
+# probe (RFC 5227), non rivendica nessun indirizzo.
+NO_IP_SOURCE = "0.0.0.0"

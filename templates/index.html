@@ -76,6 +76,10 @@
           🔍 Probing preset network <span id="eth-probing-index"></span>/<span id="eth-probing-total"></span>:
           <span id="eth-probing-cidr" class="mono"></span> (timeout <span id="eth-probing-timeout"></span>s)
         </div>
+        <div class="net-line net-probing hidden" id="eth-listening-line">
+          👂 Listening for traffic, sending nothing (up to <span id="eth-listening-seconds"></span>s)
+        </div>
+        <div class="net-line hidden" id="eth-heard-line"></div>
         <div class="net-line">Addresses:</div>
         <div id="eth-addresses" class="addr-list"><div class="addr-empty">-</div></div>
         <div class="net-line">Last updated: <span id="eth-last-change">-</span></div>
@@ -93,6 +97,15 @@
       <input type="checkbox" id="chk-force-rescan">
       force DHCP/fallback (clears current IPs)
     </label>
+    <label class="force-label" id="no-dhcp-label">
+      If there is no DHCP:
+      <select id="no-dhcp-mode" class="scan-profile" title="Applies the next time the network is reconfigured">
+        <option value="presets">try common ranges</option>
+        <option value="with-ip">with an IP: listen first, then take a free address</option>
+        <option value="without-ip">without an IP: listen and discover only</option>
+      </select>
+    </label>
+    <p class="scan-profile-note" id="no-dhcp-note"></p>
     <div class="net-line platform-note hidden" id="net-platform-note"></div>
     <span id="net-msg" class="msg"></span>
   </section>

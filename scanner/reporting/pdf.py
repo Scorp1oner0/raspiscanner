@@ -235,9 +235,8 @@ def _meta(doc, data):
     doc.y += 8
 
 
-def _partial_note(doc):
-    text = ("Partial snapshot: the scan was still running when this report was generated, so "
-            "some networks may be incomplete and the counts will grow.")
+def _partial_note(doc, text=("Partial snapshot: the scan was still running when this report was generated, so "
+                             "some networks may be incomplete and the counts will grow.")):
     lines = _wrap(text, "F1", 9, CONTENT_W - 20)
     height = len(lines) * 12.5 + 14
     doc.ensure(height + 8)
@@ -676,6 +675,8 @@ def render(data, generated_at=None, partial=False, subtitle="Network assessment 
     _meta(doc, data)
     if partial:
         _partial_note(doc)
+    for notice in data.get("notices") or []:
+        _partial_note(doc, notice)
     if data.get("changes") is not None:
         _changes(doc, data["changes"])
     for index, net in enumerate(data["networks"]):

@@ -35,7 +35,8 @@ raspi-scanner.py             Entry point: Flask dashboard (default) or CLI --rep
 │   │   └── classify.py               "is it an NVR/DVR?" + subtype (DVR/Encoder/Decoder)
 │   │
 │   ├── network/                   Interface autoconfig + network gear
-│   │   ├── setup.py                 DHCP -> preset-range fallback, cable/Wi-Fi monitor (read-only on Windows)
+│   │   ├── setup.py                 DHCP -> preset ranges or listen-first (with/without IP), cable/Wi-Fi monitor (read-only on Windows)
+│   │   ├── mode.py                  What to do without DHCP: presets, with-ip, without-ip
 │   │   ├── infra.py                  Default gateway + "is it a router/switch/AP?"
 │   │   └── hotspot.py                 Wi-Fi access point (nmcli) for cable-free reachability (not on Windows)
 │   │
@@ -101,7 +102,9 @@ implicitly the same mechanism:
 
 - **Network bootstrap/fallback** (`scanner/network/setup.py`, UNCHANGED):
   which address to give the Raspberry Pi itself when DHCP doesn't answer
-  (preset ranges + ARP probe, see the README).
+  (preset ranges + ARP probe, or one of the two listening modes in
+  `scanner/discovery/passive.py` and `scanner/network/mode.py`: with an IP taken
+  after listening, or without any address, see the README).
 - **Scan targets** (`scanner/targets.py`): which networks a scan actually
   analyzes. By default they match the networks detected on the active
   interfaces (the original behavior, unchanged for anyone who doesn't touch

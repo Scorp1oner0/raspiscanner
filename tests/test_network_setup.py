@@ -486,6 +486,123 @@ class TestExistingConfigProtected(unittest.TestCase):
         self.assertEqual(len(status["eth"]["addresses"]), 3)
 
 
+_HEARD = {"cidr": "192.168.7.0/24", "gateway": "192.168.7.1", "seconds": 12.0, "others": [], "hosts_heard": 3,
+          "used": {"192.168.7.10": "aa", "192.168.7.20": "bb", "192.168.7.30": "cc"}, "claimed": ["192.168.7.253"]}
+
+
+class TestListenAndConfigure(unittest.TestCase):
+    """Cavo senza DHCP, modalita' "con IP" e "senza IP": ascolta prima, mai
+    un indirizzo scelto a caso."""
+
+    def setUp(self):
+        patches = {
+            "listen": patch.object(network_setup.passive, "listen", return_value=dict(_HEARD)),
+            "taken": patch.object(network_setup, "_probe_ip_taken", return_value=False),
+            "assign": patch.object(network_setup, "assign_static"),
+            "flush": patch.object(network_setup, "flush_addresses"),
+            "link": patch.object(network_setup, "set_link_up"),
+            "addresses": patch.object(network_setup, "_address_list",
+                                      side_effect=lambda iface: [{"ip": "192.168.7.254", "cidr": "192.168.7.0/24"}]),
+        }
+        self.m = {name: p.start() for name, p in patches.items()}
+        self.addCleanup(patch.stopall)
+        network_setup._status["eth"].update(mode=None, ip=None, cidr=None, addresses=[], error=None)
+
+    def _eth(self):
+        return network_setup.get_status()["eth"]
+
+    def test_with_ip_takes_the_highest_free_address_after_three_probes(self):
+        network_setup._listen_and_configure("eth0", assign=True)
+        eth = self._eth()
+        self.assertEqual((eth["mode"], eth["ip"], eth["cidr"]), ("static-listen", "192.168.7.254", "192.168.7.0/24"))
+        self.m["assign"].assert_called_once_with("eth0", "192.168.7.254", prefix="24")
+        self.assertEqual(self.m["taken"].call_count, 3)
+        self.assertEqual(eth["heard"]["hosts_heard"], 3)
+
+    def test_with_ip_skips_the_gateway_the_used_and_the_claimed_addresses(self):
+        heard = {**_HEARD, "used": {"192.168.7.254": "aa"}, "claimed": ["192.168.7.253"], "gateway": "192.168.7.252"}
+        self.m["listen"].return_value = heard
+        network_setup._listen_and_configure("eth0", assign=True)
+        self.assertEqual(self._eth()["ip"], "192.168.7.251")
+
+    def test_with_ip_moves_on_when_a_candidate_answers_the_probe(self):
+        self.m["taken"].side_effect = lambda iface, ip, timeout=1.0: ip == "192.168.7.254"
+        network_setup._listen_and_configure("eth0", assign=True)
+        self.assertEqual(self._eth()["ip"], "192.168.7.252")
+
+    def test_with_ip_gives_up_when_every_candidate_answers(self):
+        self.m["taken"].return_value = True
+        network_setup._listen_and_configure("eth0", assign=True)
+        eth = self._eth()
+        self.assertEqual(eth["mode"], "no-network")
+        self.assertIn("No free address", eth["error"])
+        self.m["assign"].assert_not_called()
+
+    def test_without_ip_takes_no_address(self):
+        network_setup._listen_and_configure("eth0", assign=False)
+        eth = self._eth()
+        self.assertEqual((eth["mode"], eth["ip"], eth["addresses"], eth["noip_cidr"]),
+                         ("no-ip", None, [], "192.168.7.0/24"))
+        self.m["assign"].assert_not_called()
+        self.m["taken"].assert_not_called()
+
+    def test_silent_network_deduces_nothing_in_either_mode(self):
+        self.m["listen"].return_value = {**_HEARD, "cidr": None, "gateway": None, "hosts_heard": 0, "used": {}, "claimed": []}
+        for assign in (True, False):
+            network_setup._listen_and_configure("eth0", assign=assign)
+            eth = self._eth()
+            self.assertEqual(eth["mode"], "no-network")
+            self.assertEqual(eth["heard"]["hosts_heard"], 0)
+        self.m["assign"].assert_not_called()
+
+    def test_listening_flag_is_off_afterwards_even_if_listening_fails(self):
+        self.m["listen"].side_effect = RuntimeError("boom")
+        with self.assertRaises(RuntimeError):
+            network_setup._listen_and_configure("eth0", assign=False)
+        self.assertFalse(self._eth()["listening"])
+
+
+class TestAutoconfigureUsesTheChosenMode(unittest.TestCase):
+    def setUp(self):
+        patches = [
+            patch.object(network_setup.platform_net, "can_configure_network", return_value=True),
+            patch.object(network_setup, "has_carrier", return_value=True),
+            patch.object(network_setup, "_address_list", return_value=[]),
+            patch.object(network_setup, "try_dhcp", return_value=False),
+            patch.object(network_setup, "probe_preset_classes", return_value=[]),
+            patch.object(network_setup, "flush_addresses"),
+            patch.object(network_setup, "_listen_and_configure"),
+        ]
+        self.m = {p.attribute: p.start() for p in patches}
+        self.addCleanup(patch.stopall)
+        network_setup._autoconfig_lock = threading.Lock()
+
+    def _run(self, mode):
+        with patch.object(network_setup.netmode, "get_mode", return_value=mode):
+            network_setup.autoconfigure_ethernet("eth0")
+
+    def test_with_ip_listens_and_does_not_probe_the_presets(self):
+        self._run("with-ip")
+        self.m["_listen_and_configure"].assert_called_once_with("eth0", assign=True)
+        self.m["probe_preset_classes"].assert_not_called()
+
+    def test_without_ip_listens_without_assigning(self):
+        self._run("without-ip")
+        self.m["_listen_and_configure"].assert_called_once_with("eth0", assign=False)
+        self.m["probe_preset_classes"].assert_not_called()
+
+    def test_presets_keeps_the_previous_behaviour(self):
+        self._run("presets")
+        self.m["probe_preset_classes"].assert_called_once_with("eth0")
+        self.m["_listen_and_configure"].assert_not_called()
+
+    def test_dhcp_still_comes_first_whatever_the_mode(self):
+        self.m["try_dhcp"].return_value = True
+        self.m["_address_list"].side_effect = [[], [{"ip": "192.168.7.42", "cidr": "192.168.7.0/24"}]]
+        self._run("without-ip")
+        self.m["_listen_and_configure"].assert_not_called()
+
+
 class TestMissingSystemCommands(unittest.TestCase):
     """P3: dhclient/ip/nmcli assenti dal sistema (installazione minimale,
     pacchetto non installato) non devono far crashare lo scanner — solo

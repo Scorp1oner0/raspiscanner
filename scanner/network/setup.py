@@ -33,7 +33,8 @@ import time
 
 from .. import config
 from .. import platform_net
-from ..discovery import arp_scan
+from ..discovery import arp_scan, passive
+from . import mode as netmode
 from .nmcli_util import split_nmcli_terse
 
 log = logging.getLogger("raspiscanner.network")
@@ -44,7 +45,7 @@ _status = {
         "iface": None, "up": False, "mode": None, "ip": None, "cidr": None, "addresses": [],
         "reconfiguring": False, "error": None, "last_change": None, "candidates": [],
         "probing": False, "probe_index": None, "probe_total": None, "probe_cidr": None,
-        "probe_timeout": None,
+        "probe_timeout": None, "listening": False, "listen_seconds": None, "heard": None, "noip_cidr": None,
     },
     # Dizionario iface -> stato, NON un singolo stato: un dispositivo puo'
     # avere piu' schede Wi-Fi (es. una usata come client per raggiungere la
@@ -408,6 +409,70 @@ def choose_preset_class(iface, cidr):
     return True, f"Network {cidr} selected"
 
 
+def _verify_free(iface, ip, tries=3):
+    """Tre ARP probe di fila senza risposta (RFC 5227): solo allora l'indirizzo
+    si considera libero."""
+    return not any(_probe_ip_taken(iface, ip) for _ in range(tries))
+
+
+def _pick_listened_ip(iface, heard, max_candidates=12):
+    """Un indirizzo libero nella rete sentita: dall'alto, escludendo quelli
+    visti in uso, quelli sondati da qualcuno e il gateway, e verificando
+    ciascun candidato prima di sceglierlo. None se non ne trova."""
+    network = ipaddress.ip_network(heard["cidr"])
+    avoid = set(heard["used"]) | set(heard["claimed"])
+    if heard.get("gateway"):
+        avoid.add(heard["gateway"])
+    tried = 0
+    for host in reversed(list(network.hosts())):
+        candidate = str(host)
+        if candidate in avoid:
+            continue
+        if _verify_free(iface, candidate):
+            return candidate
+        log.info("candidate IP %s answered on %s, trying the next one", candidate, iface)
+        tried += 1
+        if tried >= max_candidates:
+            break
+    return None
+
+
+def _listen_and_configure(iface, assign):
+    """Cavo senza DHCP, modalita' "con IP" (assign=True) o "senza IP": ascolta
+    senza inviare nulla e deduce la rete dagli indirizzi che passano. Con IP
+    ne prende uno libero verificato; senza IP non assegna nulla e lascia la
+    rete da censire con ARP a mittente 0.0.0.0."""
+    flush_addresses(iface)
+    set_link_up(iface)
+    _set_status("eth", iface=iface, listening=True, listen_seconds=config.PASSIVE_LISTEN_SECONDS, heard=None)
+    try:
+        heard = passive.listen(iface)
+    finally:
+        _set_status("eth", listening=False, listen_seconds=None)
+    summary = {"cidr": heard["cidr"], "gateway": heard["gateway"], "hosts_heard": heard["hosts_heard"],
+               "others": heard["others"], "seconds": heard["seconds"]}
+    base = {"iface": iface, "up": True, "ip": None, "cidr": None, "addresses": [], "candidates": [],
+            "reconfiguring": False, "heard": summary, "noip_cidr": None, "last_change": time.time()}
+    if not heard["cidr"]:
+        _set_status("eth", mode="no-network", error=None, **base)
+        log.warning("nothing heard on %s in %ss: no network deduced", iface, heard["seconds"])
+        return
+    if not assign:
+        _set_status("eth", mode="no-ip", error=None, **{**base, "noip_cidr": heard["cidr"]})
+        log.info("heard %s on %s (%d hosts): staying without an address", heard["cidr"], iface, heard["hosts_heard"])
+        return
+    ip = _pick_listened_ip(iface, heard)
+    if not ip:
+        _set_status("eth", mode="no-network", error=f"No free address found in {heard['cidr']}", **base)
+        log.warning("no free address in %s on %s", heard["cidr"], iface)
+        return
+    prefix = heard["cidr"].split("/")[1]
+    assign_static(iface, ip, prefix=prefix)
+    addresses = _address_list(iface)
+    _set_status("eth", mode="static-listen", error=None, **{**base, "ip": ip, "cidr": heard["cidr"], "addresses": addresses})
+    log.info("took %s in %s on %s after listening (%d hosts heard)", ip, heard["cidr"], iface, heard["hosts_heard"])
+
+
 def _read_only_eth_status(iface):
     """Percorso Windows di autoconfigure_ethernet: SOLA LETTURA.
 
@@ -477,7 +542,7 @@ def autoconfigure_ethernet(iface=None, force=False):
             return
 
         try:
-            owns_current_config = _get_status_field("eth", "mode") in ("dhcp", "static-fallback")
+            owns_current_config = _get_status_field("eth", "mode") in ("dhcp", "static-fallback", "static-listen", "no-ip")
             existing = [] if force else _address_list(iface)
             if existing and not owns_current_config:
                 primary = existing[0]
@@ -500,6 +565,12 @@ def autoconfigure_ethernet(iface=None, force=False):
                     ip=primary["ip"], cidr=primary["cidr"], addresses=addresses,
                     candidates=[], reconfiguring=False, error=None, last_change=time.time(),
                 )
+                return
+
+            no_dhcp_mode = netmode.get_mode()
+            if no_dhcp_mode in ("with-ip", "without-ip"):
+                log.info("DHCP not available on %s, listening first (%s)", iface, no_dhcp_mode)
+                _listen_and_configure(iface, assign=no_dhcp_mode == "with-ip")
                 return
 
             log.info("DHCP not available on %s, trying preset ranges", iface)

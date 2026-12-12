@@ -143,6 +143,18 @@ class TestSecurityFindings(unittest.TestCase):
             findings = security.find_security_issues({"snmp_info": info})
             self.assertFalse([f for f in findings if f["id"] == "snmp_default_community"])
 
+    def test_devices_found_without_an_address_carry_a_notice_that_nothing_was_checked(self):
+        limited = {"ip": "192.168.7.5", "mac": "AA:BB:CC:00:00:05", "vendor": "X", "device_type": "Generic",
+                   "network": "192.168.7.0/24", "open_ports": [], "is_camera": False, "is_nvr": False,
+                   "limited": True, "http_banners": {}}
+        text = assessment.generate_all([limited], 1, 2)
+        self.assertIn("without an address of its own", text)
+        self.assertIn("NOT checked", text)
+        self.assertEqual(len(assessment.report_data([limited], 1, 2)["notices"]), 1)
+        normal = dict(limited, limited=False)
+        self.assertNotIn("without an address of its own", assessment.generate_all([normal], 1, 2))
+        self.assertEqual(assessment.report_data([normal], 1, 2)["notices"], [])
+
     def test_rtsp_exposed_flagged_medium(self):
         findings = security.find_security_issues(CAMERA)
         rtsp_findings = [f for f in findings if f["id"] == "rtsp_exposed"]

@@ -43,6 +43,17 @@ _HEADER_RULE = "─" * 28
 _SECTION_RULE = "═" * 40
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
+_LIMITED_NOTICE = (
+    "NOTE: part of this scan ran without an address of its own on the network, so those devices "
+    "are listed with MAC and vendor only. Their ports, services and security findings were NOT "
+    "checked: an empty finding list there means nothing was looked at, not that it is safe."
+)
+
+
+def _limited_notices(devices):
+    return [_LIMITED_NOTICE] if any(d.get("limited") for d in devices) else []
+
+
 _SCOPE_DISCLAIMER = (
     "This is a network/device discovery and exposure report, not a vulnerability "
     "scanner: no exploits, no brute-force or credential-guessing attempts, no CVE "
@@ -320,7 +331,8 @@ def generate_all(devices, started_at=None, finished_at=None, changes=None):
 
     changes_section = _format_changes_section(changes) if changes is not None else None
 
-    parts = [p for p in (timing_header, changes_section, combined, _SCOPE_DISCLAIMER, _SENSITIVE_DATA_DISCLAIMER) if p]
+    parts = [p for p in (timing_header, *_limited_notices(devices), changes_section, combined,
+                         _SCOPE_DISCLAIMER, _SENSITIVE_DATA_DISCLAIMER) if p]
     return "\n\n".join(parts)
 
 
@@ -339,5 +351,6 @@ def report_data(devices, started_at=None, finished_at=None, changes=None):
         "started_at": started_at,
         "finished_at": finished_at,
         "changes": changes,
+        "notices": _limited_notices(devices),
         "disclaimers": [_SCOPE_DISCLAIMER, _SENSITIVE_DATA_DISCLAIMER],
     }
